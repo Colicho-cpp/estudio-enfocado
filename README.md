@@ -20,10 +20,12 @@ Requiere Python 3.10 o superior.
 
 ```powershell
 pip install -r requirements.txt
-python app.py
+powershell -ExecutionPolicy Bypass -File .\crear_acceso_directo.ps1
 ```
 
-También puedes hacer doble clic en `Iniciar.bat`.
+Eso crea el acceso directo **Estudio Enfocado** en el Escritorio. También se puede abrir con `python app.py` o con doble clic en `Iniciar.bat`.
+
+Si mueves la carpeta del proyecto, vuelve a ejecutar `crear_acceso_directo.ps1`.
 
 ## Próximas versiones
 

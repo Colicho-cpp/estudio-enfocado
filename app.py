@@ -2,7 +2,9 @@
 
 import ctypes
 import sys
+from pathlib import Path
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from estudio.db import Database
@@ -18,6 +20,9 @@ def main():
     app.setApplicationName("Estudio Enfocado")
     app.setStyle("Fusion")
     app.setStyleSheet(STYLESHEET)
+    icon = Path(__file__).resolve().parent / "estudio" / "assets" / "icono.ico"
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))
     db = Database()
     win = MainWindow(db)
     win.show()
