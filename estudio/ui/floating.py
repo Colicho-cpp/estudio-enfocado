@@ -124,7 +124,9 @@ class FloatingTimer(QWidget):
         self.time_label.setStyleSheet(
             f"font-size:24pt; font-weight:300; color:{'#6A707E' if dim else '#E6E8EE'};"
         )
-        status = "En pausa" if v.paused else v.status_text
+        status = v.status_text
+        if v.paused and not self.session.break_target:
+            status = "En pausa"
         if v.distracted:
             status = status.replace(" · tu meta te espera", " · ¡vuelve!")
         self.status_label.setText(

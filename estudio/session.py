@@ -15,11 +15,23 @@ from PySide6.QtCore import QObject, QTimer, Signal
 SAVE_EVERY = 15  # segundos entre guardados automáticos
 
 
+def suggested_break(studied_seconds):
+    """Descanso proporcional: 1 minuto por cada 5 de estudio (50 min → 10 min).
+
+    Tramos de menos de 5 minutos no sugieren descanso; el máximo es 20 minutos.
+    """
+    if studied_seconds < 5 * 60:
+        return 0
+    minutes = round(studied_seconds / 60 / 5)
+    return max(3, min(20, minutes)) * 60
+
+
 class StudySession(QObject):
     tick = Signal()
     warmed_up = Signal()
     state_changed = Signal()
     distraction_changed = Signal()
+    break_over = Signal()
 
     def __init__(self, db, parent=None):
         super().__init__(parent)
@@ -43,6 +55,9 @@ class StudySession(QObject):
         self._discount = True
         self.distraction_count = 0
         self.distraction_seconds = 0.0
+        self._pause_start = None
+        self.break_target = 0
+        self._break_notified = False
 
     # ------------------------------------------------------------ estado
     @property
@@ -82,6 +97,11 @@ class StudySession(QObject):
     def total_seconds(self):
         return self._accum + self.segment_seconds()
 
+    def pause_seconds(self):
+        if self._pause_start is None:
+            return 0.0
+        return time.monotonic() - self._pause_start
+
     def is_warm(self):
         return self.running and self.segment_seconds() >= self.warmup_seconds
 
@@ -99,9 +119,13 @@ class StudySession(QObject):
         if not self.running:
             return
         self.end_distraction()
-        self._accum += self.segment_seconds()
+        seg = self.segment_seconds()
+        self._accum += seg
         self._seg_start = None
-        self._timer.stop()
+        # El timer sigue corriendo durante la pausa para mostrar el descanso.
+        self._pause_start = time.monotonic()
+        self.break_target = suggested_break(seg)
+        self._break_notified = False
         self._save()
         self.state_changed.emit()
         self.tick.emit()
@@ -160,6 +184,8 @@ class StudySession(QObject):
 
     # ------------------------------------------------------------ interno
     def _begin_segment(self):
+        self._pause_start = None
+        self.break_target = 0
         self._seg_start = time.monotonic()
         self._seg_lost = 0.0
         self._discount = self.db.flag("discount_distractions", True)
@@ -174,6 +200,13 @@ class StudySession(QObject):
             self._last_save = time.monotonic()
 
     def _on_tick(self):
+        if not self.running:
+            if (self.break_target and not self._break_notified
+                    and self.pause_seconds() >= self.break_target):
+                self._break_notified = True
+                self.break_over.emit()
+            self.tick.emit()
+            return
         if not self._warm_notified and self.segment_seconds() >= self.warmup_seconds:
             self._warm_notified = True
             self.warmed_up.emit()

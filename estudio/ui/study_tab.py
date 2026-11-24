@@ -67,9 +67,15 @@ class StudyTab(QWidget):
 
         self.greeting = QLabel()
         self.greeting.setObjectName("h1")
+        self.streak_label = QLabel()
+        self.streak_label.setStyleSheet(f"color:{WARM_COLOR}; font-weight:700; font-size:12pt;")
+        head = QHBoxLayout()
+        head.addWidget(self.greeting)
+        head.addStretch(1)
+        head.addWidget(self.streak_label)
         sub = QLabel("Solo comprométete con los primeros minutos. El resto viene solo.")
         sub.setObjectName("muted")
-        lay.addWidget(self.greeting)
+        lay.addLayout(head)
         lay.addWidget(sub)
 
         c = card()
@@ -86,9 +92,23 @@ class StudyTab(QWidget):
         row.addWidget(self.subject_combo, 1)
         row.addWidget(add_subj)
         cl.addLayout(row)
+        self.weekly_row = QWidget()
+        wl = QHBoxLayout(self.weekly_row)
+        wl.setContentsMargins(0, 2, 0, 0)
+        self.weekly_bar = QProgressBar()
+        self.weekly_bar.setRange(0, 1000)
+        self.weekly_bar.setTextVisible(False)
+        self.weekly_bar.setFixedHeight(6)
+        self.weekly_text = QLabel()
+        self.weekly_text.setObjectName("muted")
+        self.weekly_text.setStyleSheet("font-size:9pt;")
+        wl.addWidget(self.weekly_bar, 1)
+        wl.addWidget(self.weekly_text)
+        cl.addWidget(self.weekly_row)
 
         cl.addSpacing(6)
         cl.addWidget(self._field_label("Meta de esta sesión"))
+        goal_row = QHBoxLayout()
         self.goal_combo = QComboBox()
         self.goal_combo.setEditable(True)
         self.goal_combo.setInsertPolicy(QComboBox.NoInsert)
@@ -96,8 +116,18 @@ class StudyTab(QWidget):
             "¿Qué vas a lograr? ej: Leer sección 4.6 de EDO")
         self.goal_combo.currentTextChanged.connect(self._on_goal_text)
         self.goal_combo.lineEdit().returnPressed.connect(self._try_start)
-        cl.addWidget(self.goal_combo)
-        hint = QLabel("Escribe una meta nueva o elige una pendiente de la lista.")
+        self.estimate_spin = QSpinBox()
+        self.estimate_spin.setRange(0, 600)
+        self.estimate_spin.setSingleStep(5)
+        self.estimate_spin.setSpecialValueText("Sin estimar")
+        self.estimate_spin.setSuffix(" min")
+        self.estimate_spin.setToolTip("¿Cuánto crees que te va a llevar esta meta en total?")
+        self.estimate_spin.setMinimumWidth(115)
+        goal_row.addWidget(self.goal_combo, 1)
+        goal_row.addWidget(self.estimate_spin)
+        cl.addLayout(goal_row)
+        hint = QLabel("Escribe una meta nueva o elige una pendiente. A la derecha, cuánto "
+                      "crees que te llevará (opcional).")
         hint.setObjectName("muted")
         hint.setStyleSheet("font-size:9pt;")
         cl.addWidget(hint)
@@ -168,6 +198,9 @@ class StudyTab(QWidget):
         self.run_goal.setWordWrap(True)
         self.run_goal.setStyleSheet("font-size:13pt;")
         lay.addWidget(self.run_goal)
+        self.run_estimate = QLabel()
+        self.run_estimate.setObjectName("muted")
+        lay.addWidget(self.run_estimate)
 
         c = card()
         cl = QVBoxLayout(c)
@@ -232,6 +265,13 @@ class StudyTab(QWidget):
         self.greeting.setText(
             "Buenos días 👋" if h < 12 else "Buenas tardes 👋" if h < 20 else "Buenas noches 👋")
         from datetime import date
+        threshold = int(self.db.get_setting("warmup_minutes", 10)) * 60
+        streak, _, today_counts = self.db.streaks(threshold)
+        self.streak_label.setText(
+            f"🔥 {streak} {'día' if streak == 1 else 'días'}" if streak else "")
+        self.streak_label.setToolTip(
+            "Racha de días seguidos estudiando al menos el calentamiento"
+            + ("" if today_counts else ". ¡Estudia hoy para mantenerla!"))
         total, n = self.db.total_between(date.today(), date.today())
         self.today_label.setText(
             f"Hoy llevas {duration(total)} en {n} sesión{'es' if n != 1 else ''}"
@@ -247,7 +287,23 @@ class StudyTab(QWidget):
         self.goal_combo.setCurrentIndex(-1)
         self.goal_combo.setEditText("")
         self.goal_combo.blockSignals(False)
+        self.estimate_spin.setValue(0)
+        self._refresh_weekly(subject_id)
         self._on_goal_text()
+
+    def _refresh_weekly(self, subject_id):
+        row = next((r for r in self.db.weekly_progress() if r[0]["id"] == subject_id), None)
+        self.weekly_row.setVisible(row is not None)
+        if row is not None:
+            subject, done = row
+            goal = subject["weekly_minutes"] * 60
+            ratio = min(1.0, done / goal)
+            self.weekly_bar.setValue(int(ratio * 1000))
+            self.weekly_bar.setProperty("warm", ratio >= 1)
+            self.weekly_bar.style().unpolish(self.weekly_bar)
+            self.weekly_bar.style().polish(self.weekly_bar)
+            self.weekly_text.setText(
+                f"Esta semana: {duration(done)} de {duration(goal)}" + (" ✓" if ratio >= 1 else ""))
 
     def _selected_goal_id(self):
         text = self.goal_combo.currentText().strip()
@@ -257,8 +313,11 @@ class StudyTab(QWidget):
     def _on_goal_text(self, *_):
         has_subject = self.subject_combo.currentData() is not None
         self.start_btn.setEnabled(has_subject and bool(self.goal_combo.currentText().strip()))
-        self._fill_left_off(self.setup_left_off, self.subject_combo.currentData(),
-                            self._selected_goal_id())
+        goal_id = self._selected_goal_id()
+        if goal_id is not None:
+            goal = self.db.goal(goal_id)
+            self.estimate_spin.setValue(goal["estimate_minutes"] or 0)
+        self._fill_left_off(self.setup_left_off, self.subject_combo.currentData(), goal_id)
 
     def _fill_left_off(self, box, subject_id, goal_id):
         row = None
@@ -307,7 +366,13 @@ class StudyTab(QWidget):
         if not title:
             self.goal_combo.setFocus()
             return
-        goal_id = self._selected_goal_id() or self.db.add_goal(subject_id, title)
+        estimate = self.estimate_spin.value() or None
+        goal_id = self._selected_goal_id()
+        if goal_id is None:
+            goal_id = self.db.add_goal(subject_id, title, estimate)
+        else:
+            self.db.set_goal_estimate(goal_id, estimate)
+        self._goal_prev_seconds = self.db.goal_seconds(goal_id)
         subject = self.db.subject(subject_id)
         goal = self.db.goal(goal_id)
         self._fill_left_off(self.run_left_off, subject_id, goal_id)
@@ -343,3 +408,14 @@ class StudyTab(QWidget):
             self.run_bar.style().polish(self.run_bar)
         tramo_differs = abs(self.session.total_seconds() - self.session.segment_seconds()) >= 1
         self.run_total.setText(v.total_text if (tramo_differs or v.paused) else "")
+        goal = self.session.goal
+        est = goal["estimate_minutes"] if goal else None
+        if est:
+            spent = getattr(self, "_goal_prev_seconds", 0) + self.session.total_seconds()
+            over = spent > est * 60
+            self.run_estimate.setText(
+                f"⏱ Estimado {duration(est * 60)} · llevas {duration(spent)} en esta meta"
+                + (" (te pasaste, ¡no pasa nada!)" if over else ""))
+            self.run_estimate.setVisible(True)
+        else:
+            self.run_estimate.setVisible(False)

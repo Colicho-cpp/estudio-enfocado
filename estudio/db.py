@@ -102,6 +102,12 @@ class Database:
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(sessions)")}
         if "focus" not in cols:
             self.conn.execute("ALTER TABLE sessions ADD COLUMN focus INTEGER")
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(subjects)")}
+        if "weekly_minutes" not in cols:
+            self.conn.execute("ALTER TABLE subjects ADD COLUMN weekly_minutes INTEGER")
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(goals)")}
+        if "estimate_minutes" not in cols:
+            self.conn.execute("ALTER TABLE goals ADD COLUMN estimate_minutes INTEGER")
         if self.get_setting("rules_seeded") is None:
             self.conn.executemany(
                 "INSERT INTO distraction_rules(name, keywords, enabled) VALUES(?, ?, ?)",
@@ -153,6 +159,11 @@ class Database:
         self.conn.commit()
         return cur.lastrowid
 
+    def set_weekly_goal(self, subject_id, minutes):
+        self.conn.execute("UPDATE subjects SET weekly_minutes=? WHERE id=?",
+                          (minutes or None, subject_id))
+        self.conn.commit()
+
     def update_subject(self, subject_id, name=None, color=None, archived=None):
         fields, values = [], []
         if name is not None:
@@ -190,13 +201,39 @@ class Database:
     def goal(self, goal_id):
         return self.conn.execute("SELECT * FROM goals WHERE id=?", (goal_id,)).fetchone()
 
-    def add_goal(self, subject_id, title):
+    def add_goal(self, subject_id, title, estimate_minutes=None):
         cur = self.conn.execute(
-            "INSERT INTO goals(subject_id, title, created_at) VALUES(?, ?, ?)",
-            (subject_id, title.strip(), _now()),
+            "INSERT INTO goals(subject_id, title, created_at, estimate_minutes) VALUES(?, ?, ?, ?)",
+            (subject_id, title.strip(), _now(), estimate_minutes or None),
         )
         self.conn.commit()
         return cur.lastrowid
+
+    def set_goal_estimate(self, goal_id, minutes):
+        self.conn.execute("UPDATE goals SET estimate_minutes=? WHERE id=?",
+                          (minutes or None, goal_id))
+        self.conn.commit()
+
+    def goal_seconds(self, goal_id):
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(active_seconds),0) AS t FROM sessions WHERE goal_id=?",
+            (goal_id,),
+        ).fetchone()
+        return row["t"]
+
+    def estimate_accuracy(self):
+        """Promedio de (tiempo real / estimado) en metas completadas con estimación."""
+        rows = self.conn.execute(
+            """
+            SELECT g.estimate_minutes * 60 AS est, COALESCE(SUM(se.active_seconds),0) AS real
+            FROM goals g LEFT JOIN sessions se ON se.goal_id = g.id
+            WHERE g.done = 1 AND g.estimate_minutes IS NOT NULL
+            GROUP BY g.id HAVING real > 0
+            """
+        ).fetchall()
+        if not rows:
+            return None, 0
+        return sum(r["real"] / r["est"] for r in rows) / len(rows), len(rows)
 
     def set_goal_done(self, goal_id, done=True):
         self.conn.execute(
@@ -377,6 +414,52 @@ class Database:
              by_day.get((start + timedelta(days=i)).isoformat(), 0))
             for i in range(days)
         ]
+
+    def daily_map(self, start: date, end: date):
+        """{fecha: segundos} para cada día con estudio entre start y end."""
+        a, b = self._day_bounds(start, end)
+        rows = self.conn.execute(
+            "SELECT substr(started_at,1,10) AS d, SUM(active_seconds) AS t FROM sessions "
+            "WHERE started_at >= ? AND started_at < ? GROUP BY d",
+            (a, b),
+        ).fetchall()
+        return {date.fromisoformat(r["d"]): r["t"] for r in rows if r["t"]}
+
+    def streaks(self, min_seconds):
+        """(racha actual, mejor racha, ¿hoy ya cuenta?) con días de al menos min_seconds.
+
+        La racha actual sigue viva si ayer contó aunque hoy todavía no.
+        """
+        first = self.conn.execute("SELECT MIN(started_at) AS m FROM sessions").fetchone()["m"]
+        today = date.today()
+        if not first:
+            return 0, 0, False
+        start = date.fromisoformat(first[:10])
+        days = {d for d, t in self.daily_map(start, today).items() if t >= min_seconds}
+        best = run = 0
+        d = start
+        while d <= today:
+            run = run + 1 if d in days else 0
+            best = max(best, run)
+            d += timedelta(days=1)
+        today_counts = today in days
+        current = 0
+        d = today if today_counts else today - timedelta(days=1)
+        while d in days:
+            current += 1
+            d -= timedelta(days=1)
+        return current, best, today_counts
+
+    def weekly_progress(self):
+        """Materias con meta semanal: (fila de materia, segundos esta semana)."""
+        today = date.today()
+        monday = today - timedelta(days=today.weekday())
+        done = {r["id"]: r["total_seconds"] for r in self.totals_by_subject(monday, today)}
+        rows = self.conn.execute(
+            "SELECT * FROM subjects WHERE archived = 0 AND weekly_minutes IS NOT NULL "
+            "ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+        return [(r, done.get(r["id"], 0)) for r in rows]
 
     def sessions_on(self, day: date):
         a, b = self._day_bounds(day, day)

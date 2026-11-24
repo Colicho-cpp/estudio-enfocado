@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from .charts import GoalBars, Heatmap, Legend
 from .common import ACCENT, clock, duration
 
 DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
@@ -157,6 +158,31 @@ class StatsTab(QWidget):
             tiles.addWidget(f, 0, col)
         lay.addLayout(tiles)
 
+        f, l = card("Constancia")
+        self.streak_label = QLabel()
+        self.streak_label.setTextFormat(Qt.RichText)
+        l.addWidget(self.streak_label)
+        self.heatmap = Heatmap()
+        l.addWidget(self.heatmap)
+        leg = QHBoxLayout()
+        self.streak_hint = QLabel()
+        self.streak_hint.setObjectName("muted")
+        self.streak_hint.setStyleSheet("font-size:9pt;")
+        leg.addWidget(self.streak_hint, 1)
+        leg.addWidget(Legend())
+        l.addLayout(leg)
+        lay.addWidget(f)
+
+        f, l = card("Metas semanales")
+        self.weekly_hint = QLabel("Define cuántas horas por semana quieres dedicar a cada "
+                                  "materia en la pestaña Materias.")
+        self.weekly_hint.setObjectName("muted")
+        self.weekly_hint.setWordWrap(True)
+        self.weekly_bars = GoalBars()
+        l.addWidget(self.weekly_hint)
+        l.addWidget(self.weekly_bars)
+        lay.addWidget(f)
+
         f, l = card("Últimos 7 días")
         self.days_chart = DayColumns()
         l.addWidget(self.days_chart)
@@ -182,6 +208,13 @@ class StatsTab(QWidget):
         self.distract_bars = HBars()
         l.addWidget(self.distract_summary)
         l.addWidget(self.distract_bars)
+        lay.addWidget(f)
+
+        f, l = card("Tus estimaciones")
+        self.estimate_label = QLabel()
+        self.estimate_label.setWordWrap(True)
+        self.estimate_label.setTextFormat(Qt.RichText)
+        l.addWidget(self.estimate_label)
         lay.addWidget(f)
 
         f, l = card("Sesiones de hoy")
@@ -210,6 +243,49 @@ class StatsTab(QWidget):
         self.tiles["focus"][1].setText(
             f"semana · {f_n} {'sesión' if f_n == 1 else 'sesiones'}" if f_n
             else "califica al terminar")
+
+        # ---- constancia
+        threshold = int(self.db.get_setting("warmup_minutes", 10)) * 60
+        current, best, today_counts = self.db.streaks(threshold)
+        if current:
+            self.streak_label.setText(
+                f"<span style='font-size:15pt'>🔥 <b>{current}</b> "
+                f"{'día' if current == 1 else 'días'} seguidos</span>"
+                f"<span style='color:#8A90A0'> &nbsp;·&nbsp; mejor racha: {best}</span>")
+        else:
+            self.streak_label.setText(
+                f"<span style='font-size:13pt'>Empieza una racha hoy</span>"
+                f"<span style='color:#8A90A0'> &nbsp;·&nbsp; mejor racha: {best}</span>")
+        mins = threshold // 60
+        self.streak_hint.setText(
+            f"Un día cuenta si estudiaste al menos {mins} min (tu calentamiento)."
+            + ("" if today_counts or not current else " ¡Estudia hoy para no cortarla!"))
+        self.heatmap.set_data(self.db.daily_map(today - timedelta(weeks=54), today))
+
+        # ---- metas semanales
+        weekly = self.db.weekly_progress()
+        self.weekly_hint.setVisible(not weekly)
+        self.weekly_bars.setVisible(bool(weekly))
+        self.weekly_bars.set_rows(
+            [(s["name"], s["color"], done, s["weekly_minutes"] * 60) for s, done in weekly])
+
+        # ---- estimaciones
+        ratio, n = self.db.estimate_accuracy()
+        if not n:
+            self.estimate_label.setText(
+                "<span style='color:#8A90A0'>Cuando completes metas con tiempo estimado, "
+                "aquí verás si sueles calcular bien cuánto te toma estudiar.</span>")
+        else:
+            x = f"{ratio:.1f}".replace(".", ",")
+            if ratio > 1.15:
+                tip = f"Sueles tardar más de lo que piensas: suma un {round((ratio - 1) * 100)} % a tus próximas estimaciones."
+            elif ratio < 0.85:
+                tip = "Terminas antes de lo que estimas: puedes ponerte metas un poco más ambiciosas."
+            else:
+                tip = "Tus estimaciones son muy acertadas. 👌"
+            self.estimate_label.setText(
+                f"En {n} {'meta completada' if n == 1 else 'metas completadas'} tardaste en "
+                f"promedio <b>{x}×</b> lo estimado.<br><span style='color:#A8AEBC'>{tip}</span>")
 
         d_n, d_t = self.db.distraction_summary(monday, today)
         td_n, td_t = self.db.distraction_summary(today, today)

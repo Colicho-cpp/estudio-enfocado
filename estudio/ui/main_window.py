@@ -59,6 +59,7 @@ class MainWindow(QMainWindow):
         self.floating.open_clicked.connect(self.bring_to_front)
         self.session.tick.connect(self._on_tick)
         self.monitor.started.connect(self._on_distraction)
+        self.session.break_over.connect(self._on_break_over)
 
         if not db.subjects():
             self.tabs.setCurrentWidget(self.subjects)
@@ -83,9 +84,15 @@ class MainWindow(QMainWindow):
         self.tray.messageClicked.connect(self.bring_to_front)
         self.tray.show()
 
-    def notify(self, title, text):
-        if self.tray is not None and self.db.flag("notify_distractions", True):
+    def notify(self, title, text, setting="notify_distractions"):
+        if self.tray is not None and self.db.flag(setting, True):
             self.tray.showMessage(title, text, QSystemTrayIcon.Information, 6000)
+
+    def _on_break_over(self):
+        goal = self.session.goal["title"] if self.session.goal else "tu meta"
+        self.notify("⏰ Descanso cumplido",
+                    f"Cuando quieras, retoma «{goal}». Arranca con otro calentamiento.",
+                    setting="notify_breaks")
 
     def _on_distraction(self, name):
         self._next_reminder = REMIND_EVERY

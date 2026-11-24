@@ -3,11 +3,23 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from .common import duration
+
+
+def estimate_spin():
+    spin = QSpinBox()
+    spin.setRange(0, 600)
+    spin.setSingleStep(5)
+    spin.setSpecialValueText("Sin estimar")
+    spin.setSuffix(" min")
+    spin.setMinimumWidth(115)
+    spin.setToolTip("¿Cuánto crees que te llevará? (opcional)")
+    return spin
 
 
 class GoalsTab(QWidget):
@@ -34,11 +46,13 @@ class GoalsTab(QWidget):
         self.new_goal = QLineEdit()
         self.new_goal.setPlaceholderText("Nueva meta, ej: Resolver ejercicios 1 al 10 de la guía 3")
         self.new_goal.returnPressed.connect(self._add)
+        self.new_estimate = estimate_spin()
         add_btn = QPushButton("Agregar")
         add_btn.setObjectName("primary")
         add_btn.clicked.connect(self._add)
         add.addWidget(self.subject_combo)
         add.addWidget(self.new_goal, 1)
+        add.addWidget(self.new_estimate)
         add.addWidget(add_btn)
         lay.addLayout(add)
 
@@ -54,12 +68,12 @@ class GoalsTab(QWidget):
         lay.addLayout(filt)
 
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Meta", "Materia", "Tiempo", "Sesiones", "Estado"])
+        self.tree.setHeaderLabels(["Meta", "Materia", "Estimado", "Real", "Sesiones", "Estado"])
         self.tree.setRootIsDecorated(False)
         self.tree.setAlternatingRowColors(True)
         h = self.tree.header()
         h.setSectionResizeMode(0, QHeaderView.Stretch)
-        for i in range(1, 5):
+        for i in range(1, 6):
             h.setSectionResizeMode(i, QHeaderView.ResizeToContents)
         self.tree.itemDoubleClicked.connect(lambda *_: self._study())
         self.tree.itemSelectionChanged.connect(self._update_buttons)
@@ -71,7 +85,7 @@ class GoalsTab(QWidget):
         self.study_btn.clicked.connect(self._study)
         self.done_btn = QPushButton("Marcar completada")
         self.done_btn.clicked.connect(self._toggle_done)
-        self.rename_btn = QPushButton("Renombrar")
+        self.rename_btn = QPushButton("Editar")
         self.rename_btn.clicked.connect(self._rename)
         self.del_btn = QPushButton("Eliminar")
         self.del_btn.setObjectName("danger")
@@ -104,15 +118,22 @@ class GoalsTab(QWidget):
         sel_id = sel["id"] if sel else None
         self.tree.clear()
         for g in self.db.goals(self.filter_combo.currentData(), self.show_done.isChecked()):
+            est = g["estimate_minutes"]
             item = QTreeWidgetItem([
-                g["title"], g["subject_name"], duration(g["total_seconds"]),
+                g["title"], g["subject_name"], duration(est * 60) if est else "—",
+                duration(g["total_seconds"]),
                 str(g["session_count"]), "✓ Completada" if g["done"] else "Pendiente",
             ])
             item.setData(0, Qt.UserRole, dict(g))
             item.setForeground(1, QColor(g["subject_color"]))
+            if est and g["total_seconds"]:
+                over = g["total_seconds"] > est * 60
+                item.setForeground(3, QColor("#F2994A" if over else "#6FCF97"))
+                item.setToolTip(3, "Te llevó más de lo estimado" if over
+                                else "Dentro de lo estimado")
             if g["done"]:
-                for c in (0, 4):
-                    item.setForeground(c, QColor("#6FCF97" if c == 4 else "#8A90A0"))
+                for c in (0, 5):
+                    item.setForeground(c, QColor("#6FCF97" if c == 5 else "#8A90A0"))
             self.tree.addTopLevelItem(item)
             if g["id"] == sel_id:
                 item.setSelected(True)
@@ -136,8 +157,9 @@ class GoalsTab(QWidget):
             return
         if not title:
             return
-        self.db.add_goal(sid, title)
+        self.db.add_goal(sid, title, self.new_estimate.value() or None)
         self.new_goal.clear()
+        self.new_estimate.setValue(0)
         self.reload_list()
 
     def _study(self):
@@ -157,9 +179,24 @@ class GoalsTab(QWidget):
         g = self._selected()
         if not g:
             return
-        title, ok = QInputDialog.getText(self, "Renombrar meta", "Meta:", text=g["title"])
-        if ok and title.strip():
-            self.db.rename_goal(g["id"], title)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Editar meta")
+        dlg.setMinimumWidth(440)
+        form = QFormLayout(dlg)
+        title = QLineEdit(g["title"])
+        est = estimate_spin()
+        est.setValue(g["estimate_minutes"] or 0)
+        form.addRow("Meta", title)
+        form.addRow("Estimado", est)
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.button(QDialogButtonBox.Ok).setText("Guardar")
+        btns.button(QDialogButtonBox.Cancel).setText("Cancelar")
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        form.addRow(btns)
+        if dlg.exec() == QDialog.Accepted and title.text().strip():
+            self.db.rename_goal(g["id"], title.text())
+            self.db.set_goal_estimate(g["id"], est.value() or None)
             self.reload_list()
 
     def _delete(self):

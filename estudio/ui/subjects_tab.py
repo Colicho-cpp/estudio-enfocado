@@ -44,23 +44,27 @@ class SubjectsTab(QWidget):
         lay.addWidget(self.show_archived)
 
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Materia", "Tiempo total", "Estado"])
+        self.tree.setHeaderLabels(["Materia", "Meta semanal", "Tiempo total", "Estado"])
         self.tree.setRootIsDecorated(False)
         self.tree.setAlternatingRowColors(True)
         h = self.tree.header()
         h.setSectionResizeMode(0, QHeaderView.Stretch)
-        h.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        h.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        for i in (1, 2, 3):
+            h.setSectionResizeMode(i, QHeaderView.ResizeToContents)
         self.tree.itemSelectionChanged.connect(self._update_buttons)
+        self.tree.itemDoubleClicked.connect(lambda *_: self._weekly())
         lay.addWidget(self.tree, 1)
 
         btns = QHBoxLayout()
+        self.weekly_btn = QPushButton("Meta semanal…")
+        self.weekly_btn.clicked.connect(self._weekly)
         self.rename_btn = QPushButton("Renombrar")
         self.rename_btn.clicked.connect(self._rename)
         self.color_btn = QPushButton("Cambiar color")
         self.color_btn.clicked.connect(self._color)
         self.archive_btn = QPushButton("Archivar")
         self.archive_btn.clicked.connect(self._archive)
+        btns.addWidget(self.weekly_btn)
         btns.addWidget(self.rename_btn)
         btns.addWidget(self.color_btn)
         btns.addStretch(1)
@@ -71,7 +75,8 @@ class SubjectsTab(QWidget):
     def reload(self):
         self.tree.clear()
         for s in self.db.subjects(include_archived=self.show_archived.isChecked()):
-            item = QTreeWidgetItem([f"●  {s['name']}", duration(s["total_seconds"]),
+            weekly = duration(s["weekly_minutes"] * 60) if s["weekly_minutes"] else "—"
+            item = QTreeWidgetItem([f"●  {s['name']}", weekly, duration(s["total_seconds"]),
                                     "Archivada" if s["archived"] else "Activa"])
             item.setForeground(0, QColor(s["color"]))
             item.setData(0, Qt.UserRole, dict(s))
@@ -84,9 +89,23 @@ class SubjectsTab(QWidget):
 
     def _update_buttons(self):
         s = self._selected()
-        for b in (self.rename_btn, self.color_btn, self.archive_btn):
+        for b in (self.weekly_btn, self.rename_btn, self.color_btn, self.archive_btn):
             b.setEnabled(s is not None)
         self.archive_btn.setText("Reactivar" if s and s["archived"] else "Archivar")
+
+    def _weekly(self):
+        s = self._selected()
+        if not s:
+            return
+        current = (s["weekly_minutes"] or 0) / 60
+        hours, ok = QInputDialog.getDouble(
+            self, "Meta semanal",
+            f"¿Cuántas horas por semana quieres dedicar a {s['name']}?\n(0 = sin meta)",
+            current, 0, 80, 1, step=0.5)
+        if ok:
+            self.db.set_weekly_goal(s["id"], round(hours * 60))
+            self.reload()
+            self.changed.emit()
 
     def _add(self):
         name = self.name.text().strip()

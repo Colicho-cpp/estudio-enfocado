@@ -41,8 +41,16 @@ def timer_view(session) -> TimerView:
     total = session.total_seconds()
     total_text = f"Total de la sesión: {clock(total)}"
     if not session.running:
-        return TimerView(clock(total), "En pausa · al retomar vuelve el calentamiento",
-                         0.0, False, True, total_text)
+        target = session.break_target
+        if not target:
+            return TimerView(clock(total), "En pausa · al retomar vuelve el calentamiento",
+                             0.0, False, True, total_text)
+        rest = session.pause_seconds()
+        if rest < target:
+            status = f"☕ Descanso · {clock(rest)} de {clock(target)}"
+        else:
+            status = "⏰ Descanso cumplido · ¡a retomar!"
+        return TimerView(clock(total), status, min(1.0, rest / target), False, True, total_text)
     seg = session.segment_seconds()
     warm_s = session.warmup_seconds
     progress = min(1.0, seg / warm_s)
