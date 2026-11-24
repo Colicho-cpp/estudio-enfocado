@@ -1,5 +1,6 @@
 """Ventana principal: une pestañas, sesión, detector de distracciones y mini contador."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QMenu, QMessageBox, QSystemTrayIcon, QTabWidget,
 )
@@ -136,7 +137,9 @@ class MainWindow(QMainWindow):
         self.study.select(subject_id, goal_id)
 
     def bring_to_front(self):
-        self.showNormal()
+        # Quita solo "minimizada": si estaba maximizada, vuelve maximizada.
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
         self.raise_()
         self.activateWindow()
 

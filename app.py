@@ -25,7 +25,7 @@ def main():
         app.setWindowIcon(QIcon(str(icon)))
     db = Database()
     win = MainWindow(db)
-    win.show()
+    win.showMaximized()
     code = app.exec()
     db.close()
     sys.exit(code)
