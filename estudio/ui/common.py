@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 WARM_COLOR = "#F2994A"
+DISTRACT_COLOR = "#EB5757"
 ACCENT = "#5B8DEF"
 WARM_MESSAGE_SECONDS = 12  # cuánto se muestra "¡Ya entraste en calor!" antes de pasar a "En ritmo"
 
@@ -33,6 +34,7 @@ class TimerView:
     warm: bool
     paused: bool
     total_text: str
+    distracted: bool = False
 
 
 def timer_view(session) -> TimerView:
@@ -43,9 +45,15 @@ def timer_view(session) -> TimerView:
                          0.0, False, True, total_text)
     seg = session.segment_seconds()
     warm_s = session.warmup_seconds
-    if seg < warm_s:
+    progress = min(1.0, seg / warm_s)
+    warm = seg >= warm_s
+    if session.distracted:
+        status = (f"📵 {session.distraction_name} · {clock(session.current_distraction_seconds())}"
+                  " · tu meta te espera")
+        return TimerView(clock(seg), status, progress, warm, False, total_text, True)
+    if not warm:
         return TimerView(clock(seg), f"Calentando · faltan {clock(warm_s - seg)}",
-                         seg / warm_s, False, False, total_text)
+                         progress, False, False, total_text)
     extra = seg - warm_s
     if extra < WARM_MESSAGE_SECONDS:
         status = "🔥 ¡Ya entraste en calor!"
@@ -121,5 +129,12 @@ QHeaderView::section {
 }
 QCheckBox::indicator { width: 16px; height: 16px; }
 QScrollArea { border: none; background: transparent; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: #3A3F4B; border-radius: 4px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: #4A505E; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar::handle:horizontal { background: #3A3F4B; border-radius: 4px; min-width: 30px; }
 QToolTip { background: #1F2229; border: 1px solid #343A48; color: #E6E8EE; }
 """

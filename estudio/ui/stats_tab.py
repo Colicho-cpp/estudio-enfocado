@@ -122,6 +122,7 @@ class StatsTab(QWidget):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget()
         inner.setObjectName("page")
         scroll.setWidget(inner)
@@ -142,7 +143,8 @@ class StatsTab(QWidget):
         tiles.setHorizontalSpacing(12)
         self.tiles = {}
         for col, (key, title) in enumerate((("today", "Hoy"), ("week", "Esta semana"),
-                                            ("avg", "Promedio diario (7 días)"))):
+                                            ("avg", "Promedio diario"),
+                                            ("focus", "Concentración"))):
             f, l = card(title)
             l.itemAt(0).widget().setObjectName("muted")
             value = QLabel("—")
@@ -174,6 +176,14 @@ class StatsTab(QWidget):
         row.addWidget(f, 1)
         lay.addLayout(row)
 
+        f, l = card("Distracciones esta semana")
+        self.distract_summary = QLabel()
+        self.distract_summary.setObjectName("muted")
+        self.distract_bars = HBars()
+        l.addWidget(self.distract_summary)
+        l.addWidget(self.distract_bars)
+        lay.addWidget(f)
+
         f, l = card("Sesiones de hoy")
         self.sessions_box = QVBoxLayout()
         self.sessions_box.setSpacing(6)
@@ -192,9 +202,27 @@ class StatsTab(QWidget):
         self.tiles["today"][0].setText(duration(t_total))
         self.tiles["today"][1].setText(f"{t_n} sesión{'es' if t_n != 1 else ''}")
         self.tiles["week"][0].setText(duration(w_total))
-        self.tiles["week"][1].setText(f"desde el lunes · {w_n} sesiones")
+        self.tiles["week"][1].setText(f"desde el lunes · {w_n} {'sesión' if w_n == 1 else 'sesiones'}")
         self.tiles["avg"][0].setText(duration(avg))
-        self.tiles["avg"][1].setText(f"{sum(1 for _, s in days if s)} de 7 días con estudio")
+        self.tiles["avg"][1].setText(f"{sum(1 for _, s in days if s)} de 7 días")
+        f_avg, f_n = self.db.focus_average(monday, today)
+        self.tiles["focus"][0].setText(f"{f_avg:.1f} / 5".replace(".", ",") if f_n else "—")
+        self.tiles["focus"][1].setText(
+            f"semana · {f_n} {'sesión' if f_n == 1 else 'sesiones'}" if f_n
+            else "califica al terminar")
+
+        d_n, d_t = self.db.distraction_summary(monday, today)
+        td_n, td_t = self.db.distraction_summary(today, today)
+        if d_n:
+            self.distract_summary.setText(
+                f"Hoy: {td_n} {'vez' if td_n == 1 else 'veces'} ({duration(td_t)}) · "
+                f"Semana: {d_n} {'vez' if d_n == 1 else 'veces'} ({duration(d_t)})")
+        else:
+            self.distract_summary.setText("Ninguna distracción detectada esta semana. 💪")
+        self.distract_bars.set_rows(
+            [(f"{r['name']} ({r['n']})", r["total_seconds"], "#EB5757")
+             for r in self.db.distractions_by_name(monday, today)])
+        self.distract_bars.setVisible(d_n > 0)
 
         self.days_chart.set_days(days)
         self.today_bars.set_rows([(r["name"], r["total_seconds"], r["color"])
@@ -214,10 +242,16 @@ class StatsTab(QWidget):
         for r in rows:
             start = datetime.strptime(r["started_at"], "%Y-%m-%d %H:%M:%S").strftime("%H:%M")
             goal = escape(r["goal_title"] or "Sin meta")
+            extras = ""
+            if r["focus"]:
+                extras += f" · <span style='color:#F2C94C'>★ {r['focus']}</span>"
+            if r["distraction_count"]:
+                extras += f" · <span style='color:#FF9B9B'>📵 {r['distraction_count']}</span>"
             lbl = QLabel(
                 f"<span style='color:{r['subject_color']}'>●</span>&nbsp; "
                 f"<b>{start}</b> · {clock(r['active_seconds'])} · "
-                f"{escape(r['subject_name'])} — <span style='color:#A8AEBC'>{goal}</span>")
+                f"{escape(r['subject_name'])} — <span style='color:#A8AEBC'>{goal}</span>"
+                f"{extras}")
             lbl.setTextFormat(Qt.RichText)
             lbl.setWordWrap(True)
             self.sessions_box.addWidget(lbl)

@@ -331,10 +331,11 @@ class StudyTab(QWidget):
             return
         v = timer_view(self.session)
         self.big_time.setText(v.time_text)
-        self.big_time.setStyleSheet(f"color:{'#6A707E' if v.paused else '#E6E8EE'};")
+        dim = v.paused or v.distracted
+        self.big_time.setStyleSheet(f"color:{'#6A707E' if dim else '#E6E8EE'};")
         self.run_status.setText(v.status_text)
-        self.run_status.setStyleSheet(
-            f"font-size:12pt; color:{WARM_COLOR if v.warm else '#A8AEBC'};")
+        color = "#FF9B9B" if v.distracted else WARM_COLOR if v.warm else "#A8AEBC"
+        self.run_status.setStyleSheet(f"font-size:12pt; color:{color};")
         self.run_bar.setValue(int(v.progress * 1000))
         if self.run_bar.property("warm") != v.warm:
             self.run_bar.setProperty("warm", v.warm)

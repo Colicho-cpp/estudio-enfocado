@@ -43,9 +43,37 @@ CREATE TABLE IF NOT EXISTS settings (
     key    TEXT PRIMARY KEY,
     value  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS distractions (
+    id          INTEGER PRIMARY KEY,
+    session_id  INTEGER NOT NULL REFERENCES sessions(id),
+    name        TEXT NOT NULL,
+    started_at  TEXT NOT NULL,
+    seconds     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS distraction_rules (
+    id        INTEGER PRIMARY KEY,
+    name      TEXT NOT NULL,
+    keywords  TEXT NOT NULL,
+    enabled   INTEGER NOT NULL DEFAULT 1
+);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
 CREATE INDEX IF NOT EXISTS idx_goals_subject ON goals(subject_id);
+CREATE INDEX IF NOT EXISTS idx_distractions_started ON distractions(started_at);
 """
+
+# Reglas iniciales: (nombre, palabras clave separadas por coma, activada).
+# Se buscan en el título de la ventana activa y en el nombre del programa.
+DEFAULT_RULES = [
+    ("TikTok", "tiktok", True),
+    ("Instagram", "instagram", True),
+    ("Facebook", "facebook", True),
+    ("WhatsApp", "whatsapp", True),
+    ("YouTube", "youtube", False),
+    ("X / Twitter", "twitter, / x", False),
+    ("Reddit", "reddit", False),
+    ("Netflix", "netflix", False),
+    ("Discord", "discord", False),
+]
 
 
 def default_db_path() -> Path:
@@ -66,8 +94,23 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.commit()
         self.recover_open_sessions()
+
+    def _migrate(self):
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(sessions)")}
+        if "focus" not in cols:
+            self.conn.execute("ALTER TABLE sessions ADD COLUMN focus INTEGER")
+        if self.get_setting("rules_seeded") is None:
+            self.conn.executemany(
+                "INSERT INTO distraction_rules(name, keywords, enabled) VALUES(?, ?, ?)",
+                [(n, k, int(e)) for n, k, e in DEFAULT_RULES],
+            )
+            self.set_setting("rules_seeded", 1)
+
+    def flag(self, key, default=True):
+        return self.get_setting(key, "1" if default else "0") == "1"
 
     # ------------------------------------------------------------ ajustes
     def get_setting(self, key, default=None):
@@ -187,12 +230,79 @@ class Database:
         )
         self.conn.commit()
 
-    def finish_session(self, session_id, seconds, left_off=None):
+    def finish_session(self, session_id, seconds, left_off=None, focus=None):
         self.conn.execute(
-            "UPDATE sessions SET active_seconds=?, ended_at=?, left_off=? WHERE id=?",
-            (int(seconds), _now(), (left_off or "").strip() or None, session_id),
+            "UPDATE sessions SET active_seconds=?, ended_at=?, left_off=?, focus=? WHERE id=?",
+            (int(seconds), _now(), (left_off or "").strip() or None, focus, session_id),
         )
         self.conn.commit()
+
+    # ------------------------------------------------------------ distracciones
+    def rules(self, only_enabled=False):
+        sql = "SELECT * FROM distraction_rules"
+        if only_enabled:
+            sql += " WHERE enabled = 1"
+        return self.conn.execute(sql + " ORDER BY id").fetchall()
+
+    def add_rule(self, name, keywords):
+        self.conn.execute(
+            "INSERT INTO distraction_rules(name, keywords) VALUES(?, ?)",
+            (name.strip(), keywords.strip()),
+        )
+        self.conn.commit()
+
+    def update_rule(self, rule_id, name=None, keywords=None, enabled=None):
+        row = self.conn.execute("SELECT * FROM distraction_rules WHERE id=?", (rule_id,)).fetchone()
+        if row is None:
+            return
+        self.conn.execute(
+            "UPDATE distraction_rules SET name=?, keywords=?, enabled=? WHERE id=?",
+            (
+                row["name"] if name is None else name.strip(),
+                row["keywords"] if keywords is None else keywords.strip(),
+                row["enabled"] if enabled is None else int(enabled),
+                rule_id,
+            ),
+        )
+        self.conn.commit()
+
+    def delete_rule(self, rule_id):
+        self.conn.execute("DELETE FROM distraction_rules WHERE id=?", (rule_id,))
+        self.conn.commit()
+
+    def add_distraction(self, session_id, name, seconds):
+        start = datetime.now() - timedelta(seconds=seconds)
+        self.conn.execute(
+            "INSERT INTO distractions(session_id, name, started_at, seconds) VALUES(?, ?, ?, ?)",
+            (session_id, name, start.strftime("%Y-%m-%d %H:%M:%S"), int(round(seconds))),
+        )
+        self.conn.commit()
+
+    def distraction_summary(self, start: date, end: date):
+        a, b = self._day_bounds(start, end)
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(seconds),0) AS t FROM distractions "
+            "WHERE started_at >= ? AND started_at < ?",
+            (a, b),
+        ).fetchone()
+        return row["n"], row["t"]
+
+    def distractions_by_name(self, start: date, end: date):
+        a, b = self._day_bounds(start, end)
+        return self.conn.execute(
+            "SELECT name, COUNT(*) AS n, SUM(seconds) AS total_seconds FROM distractions "
+            "WHERE started_at >= ? AND started_at < ? GROUP BY name ORDER BY total_seconds DESC",
+            (a, b),
+        ).fetchall()
+
+    def focus_average(self, start: date, end: date):
+        a, b = self._day_bounds(start, end)
+        row = self.conn.execute(
+            "SELECT AVG(focus) AS avg, COUNT(focus) AS n FROM sessions "
+            "WHERE started_at >= ? AND started_at < ? AND focus IS NOT NULL",
+            (a, b),
+        ).fetchone()
+        return row["avg"], row["n"]
 
     def recover_open_sessions(self):
         """Cierra sesiones que quedaron abiertas (p. ej. si se apagó el PC)."""
@@ -273,7 +383,9 @@ class Database:
         return self.conn.execute(
             """
             SELECT se.*, s.name AS subject_name, s.color AS subject_color,
-                   g.title AS goal_title
+                   g.title AS goal_title,
+                   (SELECT COUNT(*) FROM distractions d WHERE d.session_id = se.id)
+                       AS distraction_count
             FROM sessions se
             JOIN subjects s ON s.id = se.subject_id
             LEFT JOIN goals g ON g.id = se.goal_id

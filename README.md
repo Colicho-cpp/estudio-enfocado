@@ -4,13 +4,15 @@ App de escritorio para Windows que ayuda a **arrancar a estudiar** y a ver cómo
 
 La idea central: lo difícil es empezar. Por eso cada sesión (y cada vez que retomas después de una pausa) arranca con un **calentamiento de 10 minutos**. Cuando lo superas, el contador te avisa sutilmente: *"🔥 ¡Ya entraste en calor!"*, y sigue contando el tiempo extra en ritmo.
 
-## Funciones (v0.1)
+## Funciones (v0.2)
 
 - **Contador con calentamiento** configurable (10 min por defecto) y **mini contador flotante** siempre visible en una esquina (se puede arrastrar; doble clic abre la ventana).
 - **Metas por sesión** (ej: *Leer sección 4.6 de EDO*) con el tiempo invertido en cada una.
 - **Materias** como bloques principales, cada una con su color.
 - **"Dónde me quedé"**: al terminar escribes una línea y la próxima vez te la muestra al empezar.
-- **Estadísticas**: hoy, semana, promedio diario, últimos 7 días y tiempo por materia.
+- **Estadísticas**: hoy, semana, promedio diario, concentración, últimos 7 días, tiempo por materia y distracciones.
+- **Detección de distracciones** (TikTok, Instagram, Facebook, WhatsApp y las que agregues): mira la ventana activa de Windows. No bloquea nada; avisa en el mini contador y con una notificación, congela el contador mientras dura (opcional) y lo registra. Los vistazos de menos de 3 segundos no cuentan.
+- **Cierre de sesión** con nota de concentración del 1 al 5 y resumen de distracciones.
 
 Los datos se guardan localmente en `%APPDATA%\EstudioEnfocado\estudio.db` (SQLite), fuera del repositorio.
 
@@ -29,5 +31,4 @@ Si mueves la carpeta del proyecto, vuelve a ejecutar `crear_acceso_directo.ps1`.
 
 ## Próximas versiones
 
-- **v0.2**: detección de distracciones (TikTok, Instagram, Facebook, WhatsApp) con aviso y registro; cierre de sesión con nota de concentración del 1 al 5.
 - **v0.3**: rachas, metas semanales por materia, mapa de calor, tiempo estimado contra tiempo real y empaquetado como `.exe`.

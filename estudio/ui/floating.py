@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget,
 )
 
-from .common import ACCENT, WARM_COLOR, timer_view
+from .common import ACCENT, DISTRACT_COLOR, WARM_COLOR, timer_view
 
 # "︎" pide la versión de texto (no emoji) del símbolo.
 PAUSE = "❚❚"
@@ -86,18 +86,20 @@ class FloatingTimer(QWidget):
         session.state_changed.connect(self.refresh)
 
     # ------------------------------------------------------------ vista
-    def _apply_style(self, warm):
-        if warm == self._warm_style:
+    def _apply_style(self, warm, distracted=False):
+        mode = "distracted" if distracted else "warm" if warm else "normal"
+        if mode == self._warm_style:
             return
-        self._warm_style = warm
-        border = WARM_COLOR if warm else "#2E333D"
+        self._warm_style = mode
+        border = {"distracted": DISTRACT_COLOR, "warm": WARM_COLOR}.get(mode, "#2E333D")
+        width = 2 if distracted else 1
+        bg = "rgba(48,22,24,240)" if distracted else "rgba(22,24,29,235)"
         self.frame.setStyleSheet(
-            f"QFrame#floatFrame{{background:rgba(22,24,29,235); border:1px solid {border};"
+            f"QFrame#floatFrame{{background:{bg}; border:{width}px solid {border};"
             "border-radius:14px;}"
         )
-        self.status_label.setStyleSheet(
-            f"font-size:9.5pt; color:{WARM_COLOR if warm else '#A8AEBC'};"
-        )
+        status_color = {"distracted": "#FF9B9B", "warm": WARM_COLOR}.get(mode, "#A8AEBC")
+        self.status_label.setStyleSheet(f"font-size:9.5pt; color:{status_color};")
         chunk = WARM_COLOR if warm else ACCENT
         self.bar.setStyleSheet(
             "QProgressBar{background:#2A2E37;border:none;border-radius:2px;}"
@@ -118,13 +120,18 @@ class FloatingTimer(QWidget):
         self.goal_label.setText(metrics.elidedText(goal, Qt.ElideRight, 228))
         self.goal_label.setToolTip(goal)
         self.time_label.setText(v.time_text)
+        dim = v.paused or v.distracted
         self.time_label.setStyleSheet(
-            f"font-size:24pt; font-weight:300; color:{'#6A707E' if v.paused else '#E6E8EE'};"
+            f"font-size:24pt; font-weight:300; color:{'#6A707E' if dim else '#E6E8EE'};"
         )
-        self.status_label.setText("En pausa" if v.paused else v.status_text)
+        status = "En pausa" if v.paused else v.status_text
+        if v.distracted:
+            status = status.replace(" · tu meta te espera", " · ¡vuelve!")
+        self.status_label.setText(
+            self.status_label.fontMetrics().elidedText(status, Qt.ElideRight, 232))
         self.bar.setValue(int(v.progress * 1000))
         self.pause_btn.setText(PLAY if v.paused else PAUSE)
-        self._apply_style(v.warm)
+        self._apply_style(v.warm, v.distracted)
 
     # ------------------------------------------------------------ posición
     def show_in_corner(self):
